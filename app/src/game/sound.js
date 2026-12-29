@@ -1,0 +1,13 @@
+// quiet, generated office sounds: air conditioning, keys, footsteps
+export class Sound {
+  constructor() { this.vol = .6; this.ctx = null; }
+  start() { if (this.ctx) { this.ctx.resume(); return; } const c = this.ctx = new AudioContext(); this.out = c.createGain(); this.out.gain.value = this.vol; this.out.connect(c.destination); const n = this.noise = c.createBuffer(1, c.sampleRate * 3, c.sampleRate), d = n.getChannelData(0); let b = 0; for (let i = 0; i < d.length; i++) { const w = Math.random() * 2 - 1; b = (b + .02 * w) / 1.02; d[i] = b * 3.2; } for (let i = 0; i < 4000; i++) { const k = i / 4000; d[i] = d[i] * k + d[d.length - 4000 + i] * (1 - k); } this.white = c.createBuffer(1, c.sampleRate, c.sampleRate); const w = this.white.getChannelData(0); for (let i = 0; i < w.length; i++) w[i] = Math.random() * 2 - 1;
+    const s = c.createBufferSource(); s.buffer = n; s.loop = true; s.loopEnd = 3 - 4000 / c.sampleRate; const f = c.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 420; const g = c.createGain(); g.gain.value = .055; s.connect(f).connect(g).connect(this.out); s.start(); this.next = 0; }
+  set(v) { this.vol = v; if (this.out) this.out.gain.setTargetAtTime(v, this.ctx.currentTime, .05); }
+  hit(freq, q, len, gain, pan = 0, type = 'bandpass') { const c = this.ctx; if (!c || c.state !== 'running') return; const s = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain(), p = c.createStereoPanner(), t = c.currentTime; s.buffer = this.white; f.type = type; f.frequency.value = freq; f.Q.value = q; g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(gain, t + .002); g.gain.exponentialRampToValueAtTime(.0001, t + len); p.pan.value = Math.max(-1, Math.min(1, pan)); s.connect(f).connect(g).connect(p).connect(this.out); s.start(t, Math.random() * .8, len + .02); }
+  step(speed, carpet) { const g = Math.min(1, speed / 3) * (carpet ? .10 : .13); this.hit(carpet ? 260 : 420, .8, carpet ? .10 : .075, g * 18, (Math.random() - .5) * .2, 'lowpass'); if (!carpet) this.hit(1500 + Math.random() * 500, 1, .02, g * 1.1); }
+  // the lift has arrived
+  ding() { const c = this.ctx; if (!c || c.state !== 'running') return; [[784, 0], [622, .32]].forEach(([f, d]) => { const o = c.createOscillator(), g = c.createGain(), t = c.currentTime + d; o.frequency.value = f; g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(.09, t + .01); g.gain.exponentialRampToValueAtTime(.0001, t + 1.1); o.connect(g).connect(this.out); o.start(t); o.stop(t + 1.2); }); }
+  // typists: [{d: distance, pan}]
+  keys(list, dt) { for (const t of list) { t.k = 6.5 / (1 + t.d * t.d * .5); if (Math.random() < dt * 7.5 * t.busy) this.hit(2100 + Math.random() * 1500, 1.4, .022, Math.min(.11, .026 * t.k), t.pan); } }
+}
