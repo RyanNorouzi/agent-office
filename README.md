@@ -14,7 +14,7 @@ cd agent-office
 node start
 ```
 
-The download is about 300 MB and takes 500 MB on your disk. The first start fetches one more thing (Electron, the program that opens the window) and takes a minute or two.
+The download is about 300 MB. The first start fetches one more thing (Electron, the program that opens the window) and takes a minute or two. Altogether it needs about 1 GB on your disk.
 
 ## Start it again
 
