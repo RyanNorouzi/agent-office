@@ -1,0 +1,9 @@
+node_modules/
+.DS_Store
+Thumbs.db
+.env
+.env.*
+*.log
+# private lists of whoever runs the office
+app/src/cloud-tasks.json
+app/src/own-names.json

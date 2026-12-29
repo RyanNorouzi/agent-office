@@ -1,0 +1,11 @@
+* text=auto eol=lf
+*.ico binary
+*.glb binary
+*.tx binary
+*.bin binary
+*.jpg binary
+*.png binary
+*.hdr binary
+*.wasm binary
+*.ttf binary
+*.woff2 binary
