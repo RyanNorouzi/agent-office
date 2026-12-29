@@ -16,6 +16,8 @@ export class Roster {
     const live = [...this.agents.values()].sort((a, b) => (a.status === 'away') - (b.status === 'away') || (a.team || '').localeCompare(b.team || '') || a.id.localeCompare(b.id)); for (const a of live) if (this.at[a.id] == null) this.seat(a);
     for (const a of this.agents.values()) this.sync(a); this.started = true; this.changed = true;
   }
+  // everybody leaves at once and others are there: another shared floor. seats: who sat where last time
+  swap(seats) { const live = this.live, was = { ...this.at }; this.live = false; for (const id of [...this.agents.keys()]) this.gone(id); this.live = live; for (const s of this.walkers) { s.state = 'gone'; s.person?.dispose(); } this.walkers = []; this.desk.fill(null); this.at = {}; for (const [id, i] of Object.entries(seats || {})) if (this.desk[i] == null) { this.desk[i] = id; this.at[id] = i; } this.started = this.started2 = false; return was; }
   gone(id) { this.agents.delete(id); const p = this.people.get(id); if (p) this.leave(id, p); const i = this.at[id]; if (i != null) { this.desk[i] = null; delete this.at[id]; } }
   seat(a, any) {
     if (a.desk != null) { const i = a.desk, was = this.desk[i]; if (was && was !== a.id) { delete this.at[was]; const p = this.people.get(was); if (p) { this.people.delete(was); p.person?.dispose(); p.state = 'gone'; } } this.desk[i] = a.id; this.at[a.id] = i; return; }

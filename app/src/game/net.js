@@ -18,7 +18,8 @@ class Line {
     const tx = this.tx, k = track ? track.id + rate : ''; if (!tx || this.shown === k) return; this.shown = k; try { await tx.replaceTrack(track); if (track) { const p = tx.getParameters(); if (p.encodings?.[0]) { p.encodings[0].maxBitrate = rate * 1e6; p.encodings[0].maxFramerate = 30; p.degradationPreference = 'balanced'; await tx.setParameters(p); } } } catch (e) { console.warn('picture for a friend:', e.message); }
   }
   async ready(pc) { if (pc.iceGatheringState !== 'complete') await new Promise(ok => { const t = setTimeout(ok, 3500); pc.addEventListener('icegatheringstatechange', () => { if (pc.iceGatheringState === 'complete') { clearTimeout(t); ok(); } }); }); return slim(pc.localDescription.sdp); }
-  async call(s) { try { const pc = this.make(s); this.chan(pc.createDataChannel('ctl')); this.chan(pc.createDataChannel('pos', { ordered: false, maxRetransmits: 0 })); this.chan(pc.createDataChannel('bin')); this.slot(pc, pc.addTransceiver('video', { direction: 'sendrecv' })); await pc.setLocalDescription(await pc.createOffer()); const sdp = await this.ready(pc); if (this.pc === pc) this.signal({ k: 'offer', s, sdp }); } catch (e) { console.error('call:', e.message); this.lost(); } }
+  // bare: a line to somebody on your friends list, for a few words only
+  async call(s, bare) { try { const pc = this.make(s); this.chan(pc.createDataChannel('ctl')); if (!bare) { this.chan(pc.createDataChannel('pos', { ordered: false, maxRetransmits: 0 })); this.chan(pc.createDataChannel('bin')); this.slot(pc, pc.addTransceiver('video', { direction: 'sendrecv' })); } await pc.setLocalDescription(await pc.createOffer()); const sdp = await this.ready(pc); if (this.pc === pc) this.signal({ k: 'offer', s, sdp }); } catch (e) { console.error('call:', e.message); this.lost(); } }
   async offer({ s, sdp }) { try { const pc = this.make(s); pc.ondatachannel = e => { if (this.pc === pc) this.chan(e.channel); }; await pc.setRemoteDescription({ type: 'offer', sdp }); const t = pc.getTransceivers()[0]; if (t) this.slot(pc, t); await pc.setLocalDescription(await pc.createAnswer()); const a = await this.ready(pc); if (this.pc === pc) this.signal({ k: 'answer', s, sdp: a }); } catch (e) { console.error('answer:', e.message); this.lost(); } }
   async answer({ s, sdp }) { const pc = this.pc; if (!pc || pc.s !== s || pc.signalingState !== 'have-local-offer') return; try { await pc.setRemoteDescription({ type: 'answer', sdp }); } catch (e) { console.error('answer taken:', e.message); this.lost(); } }
   beat() { if (!this.up) return; if (Date.now() - this.heard > 15000) return this.lost(); try { this.ctl.send('.'); } catch { } }
@@ -33,24 +34,28 @@ class Line {
 const okPos = p => Array.isArray(p) && p.length === 4 && p.every(Number.isFinite);
 export class Net {
   constructor({ pos, video }) {
-    this.onPos = pos; this.onVideo = video; this.lines = new Map(); this.track = null; this.from = null; this.people = new Map(); this.host = false; const R = office.room; R.signal({ k: 'down', force: true });   // the page has just been opened: nothing is connected yet
-    R.onLine(m => { if (m.k === 'hangup') { const l = this.lines.get(m.id); this.lines.delete(m.id); if (l) { l.up = false; l.end(); this.onVideo(m.id, null); this.share(); } return; } const l = this.line(m.id); if (m.k === 'call') l.call(m.s); else if (m.k === 'offer') l.offer(m); else if (m.k === 'answer') l.answer(m); else if (m.k === 'file') l.file(m); });
+    this.onPos = pos; this.onVideo = video; this.lines = new Map(); this.track = null; this.from = null; this.people = new Map(); this.G = []; const R = office.room; R.signal({ k: 'down', force: true });   // the page has just been opened: nothing is connected yet
+    R.onLine(m => { if (m.k === 'hangup') { const l = this.lines.get(m.id); this.lines.delete(m.id); if (l) { l.up = false; l.end(); this.onVideo(m.id, null); this.share(); } return; } const l = this.line(m.id); if (m.k === 'call') l.call(m.s, m.bare); else if (m.k === 'offer') l.offer(m); else if (m.k === 'answer') l.answer(m); else if (m.k === 'file') l.file(m); });
     R.onOut((id, t) => this.lines.get(id)?.say(t)); setInterval(() => { for (const l of this.lines.values()) l.beat(); }, 4000); addEventListener('beforeunload', () => { for (const l of this.lines.values()) try { l.ctl?.send('!'); } catch { } });   // closing the game: the others need not wait to find out
   }
   line(id) { let l = this.lines.get(id); if (!l) this.lines.set(id, l = new Line(this, id)); return l; }
   get up() { for (const l of this.lines.values()) if (l.up) return true; return false; }
-  // who is on the floor, and who of them can see each other directly (only the one who made the floor knows that)
-  room(s) { this.host = s.on && s.role === 'host'; this.people = new Map((s.people || []).map(p => [p.id, p])); this.share(); }
-  passes(from, to) { const p = this.people.get(to), q = this.people.get(from); return this.host && from !== to && !!q && !!p?.sees && !p.sees.includes(from); }
-  // my position, to everybody
-  where(p) { const t = JSON.stringify(p.map(v => Math.round(v * 1000) / 1000)); for (const l of this.lines.values()) l.where(t); }
-  moved(id, m) {
-    if (okPos(m)) { this.onPos(id, m); for (const l of this.lines.values()) if (l.up && this.passes(id, l.id) && !this.people.get(l.id).old) l.where(JSON.stringify({ f: id, p: m })); } else if (m && this.people.get(id)?.host && okPos(m.p) && typeof m.f === 'string' && m.f !== id && this.people.has(m.f)) this.onPos(m.f, m.p);
+  // who is on the floor you are on, and who of them can see each other directly (only the one who made the floor knows that). The same for other floors you made
+  room(s) {
+    const was = this.people, map = L => new Map((L || []).map(p => [p.id, p])); this.people = map(s.people); for (const id of was.keys()) if (!this.people.has(id)) this.lines.get(id)?.where('[0,0,0,0]');   // you have gone to another floor
+    this.G = [...(s.on && s.role === 'host' ? [{ P: this.people }] : []), ...(s.relay || []).map(g => ({ P: map(g.people), from: g.from }))]; this.share();
   }
-  // the picture on the big screen: mine goes to everybody. Somebody else's is passed on to those who cannot get it from them
+  passes(from, to) { const P = this.G.find(g => g.P.has(to))?.P, p = P?.get(to); return from !== to && !!P?.has(from) && !!p.sees && !p.sees.includes(from) && p; }
+  // my position, to everybody on this floor
+  where(p) { const t = JSON.stringify(p.map(v => Math.round(v * 1000) / 1000)); for (const l of this.lines.values()) if (this.people.has(l.id)) l.where(t); }
+  moved(id, m) {
+    if (okPos(m)) { this.onPos(id, m); for (const l of this.lines.values()) if (l.up && this.passes(id, l.id)?.old === false) l.where(JSON.stringify({ f: id, p: m })); } else if (m && this.people.get(id)?.host && okPos(m.p) && typeof m.f === 'string' && m.f !== id && this.people.has(m.f)) this.onPos(m.f, m.p);
+  }
+  // the picture on the big screen: mine goes to everybody on this floor. Somebody else's is passed on to those who cannot get it from them
   show(track) { this.track = track; if (track) track.contentHint = 'motion'; this.share(); }
   showing(id) { this.from = id; this.share(); }
-  share() { const L = [...this.lines.values()].filter(l => l.tx), rx = !this.track && this.from ? this.lines.get(this.from)?.rx : null, to = L.filter(l => this.track || (rx && l.id !== this.from && this.passes(this.from, l.id))), rate = RATE[Math.min(to.length, RATE.length) - 1]; for (const l of L) l.show(to.includes(l) ? this.track || rx : null, rate); }
+  picture(l) { const here = this.people.has(l.id); if (here && this.track) return this.track; const from = here ? this.from : this.G.find(g => g.P.has(l.id))?.from; return (from && this.passes(from, l.id) && this.lines.get(from)?.rx) || null; }
+  share() { const L = [...this.lines.values()].filter(l => l.tx), P = L.map(l => this.picture(l)), rate = RATE[Math.min(P.filter(Boolean).length, RATE.length) - 1]; L.forEach((l, i) => l.show(P[i], rate)); }
 }
 // the first notes have to be small: leave out what neither side needs
 const slim = sdp => sdp.split('\r\n').filter(l => !/^a=(extmap|extmap-allow-mixed|msid-semantic|ssrc|ssrc-group|rtcp-fb:\d+ (transport-cc|goog-remb))/.test(l) && !/^a=candidate:.* tcp /i.test(l)).join('\r\n');

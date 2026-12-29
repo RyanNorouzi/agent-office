@@ -6,7 +6,7 @@
 - `app/src/talk.js` carries your messages to the agents.
 - `app/src/projects.js` starts new agents and remembers them.
 - `app/src/board.js` is the browser behind the smart boards and the agent's controls for it; `app/src/game/boards.js` is the board in the office.
-- `app/src/room.js` is the shared floor, with `link.js` (the door for new people, and finding each other), `share.js` (the project's code), `tools.js` (the agents' team tools), `decor.js` (what the room may look like) and `bigscreen.js` (mouse capture for the game on the big screen); in the game `game/net.js` (the direct lines), `game/floor.js` (the room) and `game/team.js` (its pages).
+- `app/src/room.js` is one shared floor, `app/src/house.js` keeps all of them, `app/src/friends.js` is the friends list. They work with `link.js` (the door for new people, and finding each other), `share.js` (the project's code), `tools.js` (the agents' team tools), `decor.js` (what the room may look like) and `bigscreen.js` (mouse capture for the game on the big screen); in the game `game/net.js` (the direct lines), `game/floor.js` (the room), `game/team.js` (its pages) and `game/friends.js` (the friends page).
 - `app/src/places.js` knows where Windows and macOS keep things.
 - `app/src/main.js` is the app shell (Electron), `app/src/game/` is the 3D game (three.js), `app/ui/` is the page and styles. `app/ui/game.js` is made from `app/src/game/` with `npm install` and `npm run build`.
 - `app/assets/` holds the models, people, textures and calculated light. The light belongs to one exact version of the model.
@@ -40,6 +40,17 @@ When you talk to a Claude agent, a screen on wheels stands ready next to its des
 - The agent gets the controls when it is started from the game (New project, or a message to one that was not running). They are a small tool server on 127.0.0.1 with a secret key per agent, passed with `--mcp-config`. An agent that is open in the Claude app cannot use the board from there; you can.
 - At most six boards have a page on them at once; the one used longest ago is cleared first. While an agent has a page up, the game keeps its session for up to an hour after its last answer, because a server it started would stop with it.
 
+## Friends
+
+Press F, or choose "Friends" in the lift or the Esc menu. Everybody has a friend code that starts with `AF-`. One of two people types the other's code, the other one says yes, once. From then on each sees when the other is online, and walks into the other's floors without a code and without asking.
+
+- "People on my friends list can walk in" on the team page (and when you make a floor) turns that off for one floor. Somebody taken off a floor cannot walk back in until "Let back in".
+- The first time on a friend's floor you see where your copy of the project goes: `Agent Office` in your user folder, unless you pick another place.
+- A friend code is made from the key of its owner, so nobody can answer in their place, not even somebody who has seen the code. After the yes, two friends share a secret nobody else knows. A new code stops the old one; friends stay friends.
+- While two friends have their offices open there is a direct line between them, like on a shared floor, so each computer knows the other's internet address. Over it go your name and the names of the floors that are open to them, with how many people are there. Nothing is contacted before you open the Friends page for the first time.
+- You can be on eight floors. All of them stay connected: work goes round and the agents there keep their team tools. The lift takes you from one to the other. The big screen, and the pictures the room designer takes, only work on the floor you are on. Agents who work on another floor sit in your own office meanwhile, and their card says where they work.
+- Kept in `%APPDATA%\Agent Office\friends.json`. It holds secrets: never pass it on.
+
 ## Shared floor
 
 Press E at a lift, or choose "Take the lift" in the Esc menu. One project, up to six people, each with their own computer and their own Claude. Everybody's agents at their desks, one task list, one copy of the code on each computer.
@@ -51,4 +62,4 @@ Press E at a lift, or choose "Take the lift" in the Esc menu. One project, up to
 - Agents get the team tools when they are started or continued from the game, like the smart board. A message from a friend or their agents that would start one of your agents waits for your yes, unless you tick "Their messages go straight to my agents" (at most 30 an hour; it uses your own plan).
 - Big screen: a page or HTML file of the project, or `localhost:3000`. It runs on one computer; the others see it as live video and can play along with keyboard and mouse. If two people put something on, the later one stays. "Show a window" is for games outside a browser, like Roblox Studio: the friends can only watch. They hear no sound.
 - The designer in the corner is a Claude session (Sonnet) that has only the room tools: colours, light, furniture, signs, and a picture to check its work. Its limits are in `app/src/decor.js`.
-- Kept in `%APPDATA%\Agent Office\shared-floor.json`. A floor from when there could only be two people is taken over. Everybody needs this version; somebody with the older one is connected with the office that made the floor only.
+- Kept in `%APPDATA%\Agent Office\shared-floor.json`, further floors in files of the same kind. A floor from when there could only be two people is taken over. Everybody needs this version; somebody with the older one is connected with the office that made the floor only.

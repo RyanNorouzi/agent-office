@@ -3,9 +3,10 @@
 // - Everybody's agents run on their own computer with their own Claude. What crosses over: the project's saved work, what each agent is doing (name, status, current step, plan, summary),
 //   messages, the to-do list, how the room looks, and the picture on the big screen. Not: chats, commands, files outside the project, sign-ins.
 // - What comes from the others is information. It is checked and cut to size here, shown as text, and never run. Only you can allow it to start one of your agents.
+// - An office can have several floors: every one is a Room of its own, and house.js keeps them. People come in with the floor's invite code, or straight from your friends list (friends.js).
 // - Every two people have a direct line with a secret of its own. The one who made the floor (the host) lets people in, keeps the list of who belongs to it and hands out those secrets.
 //   When two friends cannot reach each other directly, the host's office passes things on between them. When the host is away, the others go on working over their direct lines.
-const fs = require('fs'), path = require('path'), os = require('os'), { randomBytes, createHash, randomUUID } = require('crypto'), { Link, Door, codeOf, secretOf } = require('./link.js'), { Share, git } = require('./share.js'), { Tools, tool } = require('./tools.js'), decor = require('./decor.js'), { here } = require('./places.js');
+const fs = require('fs'), path = require('path'), os = require('os'), { randomBytes, createHash, randomUUID } = require('crypto'), { Link, Door, Mail, codeOf, secretOf } = require('./link.js'), { Share, git } = require('./share.js'), { Tools, tool } = require('./tools.js'), decor = require('./decor.js'), { here } = require('./places.js');
 const V = 2, MAX = 6, MIN = 60e3, WEEK = 7 * 864e5, BIG = 2e9, KINDS = ['task', 'claim', 'note', 'look', 'item'], STATUS = ['working', 'needs', 'error', 'done', 'idle', 'away'];
 const text = (s, n) => String(s ?? '').replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '').trim().slice(0, n), line = (s, n) => text(String(s ?? '').replace(/\s+/g, ' '), n), when = t => (Number.isFinite(+t) && +t > 0 && +t < 4e12 ? Math.round(+t) : 0), id8 = () => randomBytes(8).toString('hex');
 const norm = p => path.resolve(String(p)).replace(/\\/g, '/').replace(/\/$/, '').toLowerCase(), okId = id => typeof id === 'string' && id.length > 0 && id.length <= 200 && id !== '__proto__' && !/[\u0000-\u001f]/.test(id), bag = o => Object.assign(Object.create(null), o);
@@ -15,7 +16,7 @@ const plural = (n, a, b = a + 's') => `${n} ${n === 1 ? a : b}`, and = L => (L.l
 
 class Room {
   constructor(o) {   // dir, tell(state), out(friend, message for the wire), page(what to do about a connection), ask(question for the game), agents(), send(agent, text), screen(what, x, friend)
-    Object.assign(this, o); this.file = path.join(o.dir, 'shared-floor.json'); this.tmp = path.join(o.dir, 'shared'); this.clear(); this.did = new Set(); this.wakes = []; this.desks = {};
+    Object.assign(this, o); this.file = path.join(o.dir, o.file || 'shared-floor.json'); this.tmp = path.join(o.dir, o.tmp || 'shared'); this.mail ||= new Mail(o.fetch); this.clear(); this.did = new Set(); this.wakes = []; this.desks = {};
     this.tools = new Tools({ name: 'agent-office', list: w => (w.startsWith('design:') ? DESIGN : TEAM), use: (w, n, a) => (w.startsWith('design:') ? this.design(n, a) : this.team(w, n, a)) }); try { this.d = JSON.parse(fs.readFileSync(this.file, 'utf8')); if (this.d.v === 1 && this.d.secret) this.d = this.older(this.d); else if (this.d.v !== V || !this.d.people) this.d = null; if (this.d) for (const k of KINDS) this.d.S[k] = bag(this.d.S[k]); } catch { this.d = null; }
     fs.rmSync(this.tmp, { recursive: true, force: true }); if (this.d) this.begin();
   }
@@ -30,7 +31,7 @@ class Room {
   get host() { return this.d?.role === 'host'; }
   get up() { for (const p of this.P.values()) if (p.up) return true; return false; }
   begin() {
-    this.live = true;
+    this.live = true; if (this.host && !this.d.fid) { this.d.fid = id8(); this.save(); }
     if (this.d.dir && fs.existsSync(path.join(this.d.dir, '.git'))) this.share = new Share(this.d.dir); if (this.d.two) { const id = this.d.two; delete this.d.two; this.share?.adopt(id).catch(() => { }); this.save(); } for (const q of Object.values(this.d.people)) this.join1(q); this.openDoor();
     this.beat = setInterval(() => { if (this.host && this.d.invite && Date.now() - this.d.invite.t > WEEK) this.invite(false); if (this.up) this.code(); }, 20e3); this.code(); this.push();
   }
@@ -43,7 +44,7 @@ class Room {
   // one friend: the line with them, and what they have told
   join1(q) {
     if (this.P.has(q.id) || q.gone) return; const p = { id: q.id, q, up: false, on: false, agents: [], code: null, files: new Map(), sees: new Set(), net: null }; this.P.set(q.id, p);
-    p.link = new Link({ secret: Buffer.from(q.key, 'hex'), me: this.d.me.id, role: this.host || (q.id !== this.d.host && this.d.me.id < q.id) ? 'host' : 'guest', fetch: this.fetch, others: () => [...this.P.values()].filter(x => !x.up).length, hello: () => ({ name: this.d.me.name, v: 1, n: 2 }), page: m => this.page({ ...m, id: q.id }), state: s => { p.net = s; const up = s.st === 'up'; if (up !== p.up) { p.up = up; if (!up) this.drop(p); this.lines(p); } this.push(); } }); p.link.start();
+    p.link = new Link({ secret: Buffer.from(q.key, 'hex'), me: this.d.me.id, role: this.host || (q.id !== this.d.host && this.d.me.id < q.id) ? 'host' : 'guest', fetch: this.fetch, mail: this.mail, others: () => [...this.P.values()].filter(x => !x.up).length, hello: () => ({ name: this.d.me.name, v: 1, n: 2 }), page: m => this.page({ ...m, id: q.id }), state: s => { p.net = s; const up = s.st === 'up'; if (up !== p.up) { p.up = up; if (!up) this.drop(p); this.lines(p); } this.push(); } }); p.link.start();
   }
   part(id) { const p = this.P.get(id); if (!p) return; this.P.delete(id); p.link?.stop(); p.up = false; this.drop(p); if (p.on) this.off(p); }
   drop(p) { if (this.outFile?.way === p.id) { const o = this.outFile; this.outFile = null; fs.rm(o.f, { force: true }, () => { }); setTimeout(() => this.d && this.next()); } for (const f of p.files.values()) { if (f.fd != null) fs.close(f.fd, () => { }); if (f.head) this.coming.delete(f.head); fs.rm(f.p, { force: true }, () => { }); } p.files.clear(); }
@@ -53,10 +54,10 @@ class Room {
     if (p.up) p.fresh = true; for (const x of this.P.values()) this.look(x); this.hooks?.(this.up ? 'up' : 'down');
   }
   look(p) { const h = this.P.get(this.d.host), on = p.up || (!this.host && p !== h && !!h?.up && !!p.far); if (on && (!p.on || p.fresh || p.path !== p.up)) { p.on = true; p.fresh = false; p.path = p.up; this.greet(p); } else if (!on && p.on) this.off(p); }
-  off(p) { p.on = false; p.met = false; p.code = null; p.gave = p.told = p.wait = null; p.agents = p.agents.map(a => ({ ...a, status: 'away', now: '' })); this.outQ = this.outQ.filter(o => { if (o.to !== p.id) return true; fs.rm(o.f, { force: true }, () => { }); return false; }); if (this.d && !p.q.gone) this.say(`${p.q.name} is no longer connected.`); this.screen('peer-gone', null, p.id); this.changed?.(); this.push(); }
+  off(p) { p.on = false; p.met = false; p.screen = null; p.code = null; p.gave = p.told = p.wait = null; p.agents = p.agents.map(a => ({ ...a, status: 'away', now: '' })); this.outQ = this.outQ.filter(o => { if (o.to !== p.id) return true; fs.rm(o.f, { force: true }, () => { }); return false; }); if (this.d && !p.q.gone) this.say(`${p.q.name} is no longer connected.`); this.screen('peer-gone', null, p.id); this.changed?.(); this.push(); }
   // everything a friend has to know when the two of you can hear each other (again)
   greet(p) {
-    const d = this.d; p.gave = p.told = null; this.send(p.id, { k: 'hi', v: 1, n: 2, id: d.me.id, name: d.me.name, project: d.name, branch: d.branch }); for (const k of KINDS) for (const [id, r] of Object.entries(d.S[k])) if (r.by === d.me.id || this.host) this.send(p.id, { k: 'put', kind: k, id, r });
+    const d = this.d; p.gave = p.told = null; this.send(p.id, { k: 'hi', v: 1, n: 2, id: d.me.id, name: d.me.name, project: d.name, branch: d.branch, ...(this.host ? { floor: d.fid } : p.id === d.host && this.myFriendId?.() ? { friend: this.myFriendId() } : {}) }); for (const k of KINDS) for (const [id, r] of Object.entries(d.S[k])) if (r.by === d.me.id || this.host) this.send(p.id, { k: 'put', kind: k, id, r });
     if (this.shown?.on) this.send(p.id, { k: 'screen', ...this.shown }); this.tick(); if (this.seen) this.send(p.id, { k: 'agents', list: JSON.parse(this.seen) }); this.code();
   }
   // the host tells everyone who belongs to the floor and who can be reached
@@ -70,7 +71,7 @@ class Room {
   // ---- what the game shows
   state() {
     const d = this.d; if (!d) return { on: false, why: this.why || null }; const S = d.S, L = k => Object.entries(S[k]).filter(([, r]) => r.v != null).map(([id, r]) => ({ id, by: r.by, at: r.t, ...(typeof r.v === 'object' ? r.v : { v: r.v }) })), full = Object.values(d.people).filter(q => !q.gone).length >= MAX - 1, h = d.host && this.P.get(d.host);
-    return { on: true, role: d.role, in: this.host || !!d.host, code: this.host && d.invite && !full ? codeOf(Buffer.from(d.invite.secret, 'hex')) : null, full, max: MAX, me: { ...d.me, seat: d.seat }, people: Object.values(d.people).map(q => { const p = this.P.get(q.id); return { id: q.id, name: q.name, seat: q.seat, host: q.id === d.host, gone: !!q.gone, old: !!q.old, online: !!p?.on, direct: !!p?.up, st: p?.net?.st || 'finding', why: p?.net?.why || '', sees: this.host && p?.up ? [...p.sees] : null }; }).sort((a, b) => a.seat - b.seat),
+    return { on: true, open: d.open !== false, barred: this.host ? Object.entries(d.barred || {}).map(([id, name]) => ({ id, name })) : [], role: d.role, in: this.host || !!d.host, code: this.host && d.invite && !full ? codeOf(Buffer.from(d.invite.secret, 'hex')) : null, full, max: MAX, me: { ...d.me, seat: d.seat }, people: Object.values(d.people).map(q => { const p = this.P.get(q.id); return { id: q.id, name: q.name, seat: q.seat, host: q.id === d.host, gone: !!q.gone, old: !!q.old, online: !!p?.on, direct: !!p?.up, st: p?.net?.st || 'finding', why: p?.net?.why || '', sees: this.host && p?.up ? [...p.sees] : null }; }).sort((a, b) => a.seat - b.seat),
       asking: this.asking, link: d.door ? this.net || { st: 'finding' } : h?.net || { st: 'finding' }, name: d.name, dir: d.dir || null, ready: !!this.share, wake: !!d.wake, auto: d.auto !== false, designer: this.designerId(), work: this.work(), busyWith: this.moving(), trouble: this.trouble || null, sent: Object.keys(d.sent || {}),
       tasks: L('task').sort((a, b) => a.made - b.made), notes: [...L('note'), ...this.info].sort((a, b) => a.t - b.t).slice(-120), claims: L('claim'), items: L('item'), look: Object.fromEntries(L('look').map(r => [r.id, r.v])), asks: this.asks, agents: [...this.P.values()].flatMap(p => p.agents), game: d.game || '' };
   }
@@ -97,7 +98,7 @@ class Room {
 
   // ---- the door: how new people come in
   openDoor() {
-    const d = this.d, x = this.host ? d.invite : d.door; if (!x || this.door) return; this.door = new Door({ secret: Buffer.from(x.secret, 'hex'), me: d.me.id, role: d.role, name: d.me.name, priv: x.priv, fetch: this.fetch, state: s => { this.net = s; this.push(); }, got: m => (this.host ? this.knock(m) : this.answer(m)) }); if (!x.priv) { x.priv = this.door.priv; this.save(); } this.door.start();
+    const d = this.d, x = this.host ? d.invite : d.door; if (!x || this.door) return; this.door = new Door({ secret: Buffer.from(x.secret, 'hex'), me: d.me.id, role: d.role, name: d.me.name, priv: x.priv, fetch: this.fetch, mail: this.mail, state: s => { this.net = s; this.push(); }, got: m => (this.host ? this.knock(m) : this.answer(m)) }); if (!x.priv) { x.priv = this.door.priv; this.save(); } this.door.start();
   }
   shut() { this.door?.stop(); this.door = null; this.net = null; }
   invite(on) { if (!this.host) return; this.shut(); this.asking = []; this.d.invite = on ? { secret: randomBytes(16).toString('hex'), t: Date.now() } : null; if (on) this.d.refused = []; this.save(); this.openDoor(); this.push(); }
@@ -108,15 +109,36 @@ class Room {
   open(q) { this.door?.open(q.id, { id: this.d.me.id, name: this.d.me.name, you: q.name, seat: q.seat }); }
   letIn({ id, yes } = {}) {
     const a = this.asking.find(x => x.id === id) || (id ? null : this.asking[0]); if (!a) return { ok: true }; const d = this.d, all = Object.values(d.people).filter(q => !q.gone); if (!yes || a.old) { this.asking = this.asking.filter(x => x !== a); if (!a.old) { d.refused = [...d.refused, a.id].slice(-50); this.save(); } this.push(); return { ok: true }; } if (all.length >= MAX - 1) return { ok: false, why: `There is room for ${MAX} people on a floor, and it is full.` };
-    const key = this.door?.key(a.pk, a.id, d.me.id); this.asking = this.asking.filter(x => x !== a); this.push(); if (!key) return { ok: false, why: 'That did not work. Ask them to try again.' }; let name = a.name; const taken = new Set([d.me.name, ...all.map(q => q.name)].map(n => n.toLowerCase())); for (let i = 2; taken.has(name.toLowerCase()); i++) name = `${a.name} ${i}`;
-    const seats = new Set(all.map(q => q.seat)); let seat = 1; while (seats.has(seat)) seat++; for (const [k, q] of Object.entries(d.people)) if (q.gone) delete d.people[k]; const q = d.people[a.id] = { id: a.id, name, key, seat, pk: a.pk }; this.save(); this.open(q); this.join1(q); this.push(); return { ok: true };
+    const key = this.door?.key(a.pk, a.id, d.me.id); this.asking = this.asking.filter(x => x !== a); this.push(); if (!key) return { ok: false, why: 'That did not work. Ask them to try again.' }; const q = this.admit(a, key); this.open(q); this.join1(q); this.push(); return { ok: true };
   }
+  // a name nobody else has here, and the first free seat
+  admit(a, key, friend) {
+    const d = this.d, all = Object.values(d.people).filter(q => !q.gone); if (all.length >= MAX - 1) return null; let name = a.name; const taken = new Set([d.me.name, ...all.map(q => q.name)].map(n => n.toLowerCase())); for (let i = 2; taken.has(name.toLowerCase()); i++) name = `${a.name} ${i}`;
+    const seats = new Set(all.map(q => q.seat)); let seat = 1; while (seats.has(seat)) seat++; for (const [k, q] of Object.entries(d.people)) if (q.gone) delete d.people[k]; const q = d.people[a.id] = { id: a.id, name, key, seat, ...(a.pk ? { pk: a.pk } : {}), ...(friend ? { friend } : {}) }; this.save(); return q;
+  }
+  // somebody from your friends list walks in (host). No code and no question at the door: accepting them as a friend was the answer. Whoever was taken off this floor has to be let back in first
+  opens(friend) { const d = this.d; return !!d && this.host && d.open !== false && !!this.share && !d.barred?.[friend]; }
+  enter({ friend, id, name }) {
+    const d = this.d; if (!okMe(id) || id === d?.me.id || !this.opens(friend)) return { ok: false, why: 'This floor is not open to you right now.' }; if (d.people[id] && d.people[id].friend !== friend) return { ok: false, why: 'That did not work. Try again.' }; for (const q of Object.values(d.people)) if (q.friend === friend) this.away(q.id);
+    const q = this.admit({ id, name: line(name, 30) || 'A friend' }, randomBytes(16).toString('hex'), friend); if (!q) return { ok: false, why: `There is room for ${MAX} people on a floor, and it is full.` }; this.join1(q); this.push(); return { ok: true, id: d.me.id, name: d.me.name, you: q.name, seat: q.seat, key: q.key, floor: d.fid, project: d.name };
+  }
+  // and you walk in at a friend's (guest), with what their office answered
+  arrive({ me, name, dir, r }) {
+    if (this.d) return { ok: false, why: 'That did not work.' }; if (!r || !okMe(r.id) || r.id === me || !okKey(r.key) || !okMe(r.floor)) return { ok: false, why: 'Their office gave an answer that makes no sense. Everybody needs the newest version of Agent Office.' }; this.why = null;
+    this.d = { ...this.base({ name }), role: 'guest', seat: okSeat(r.seat) ? r.seat : 1, host: r.id, fid: r.floor, parent: path.resolve(dir), dir: null, name: line(r.project, 60) || 'Shared floor' }; this.d.me = { id: me, name: line(r.you, 34) || line(name, 30) || 'Me' }; this.d.people[r.id] = { id: r.id, name: line(r.name, 34) || 'Your friend', key: r.key, seat: 0 }; this.arrived = Date.now(); this.save(); this.begin(); return { ok: true };
+  }
+  // somebody on this floor is also on your friends list: remembered, so that taking them off keeps them off
+  knows(p, id) { if (this.host && okMe(id) && !p.q.friend && this.isFriend?.(id)) { p.q.friend = id; this.later(); } }
+  iam() { const id = this.myFriendId?.(); if (this.d && !this.host && id) this.send(this.d.host, { k: 'friend', id }); }
+  // open to your friends or not, and letting somebody back in whom you had taken off
+  setOpen(on) { if (!this.host) return; this.d.open = !!on; this.save(); this.push(); }
+  unbar(id) { if (!this.host || !this.d.barred?.[id]) return; delete this.d.barred[id]; this.save(); this.push(); }
   answer(m) {   // you knocked: the host's office has something to say
     const d = this.d; if (m.k === 'old') { if (!this.oldHost) { this.oldHost = true; this.trouble = 'Your friend’s office is an older version of Agent Office. They need the newest one from its GitHub page before you can come in.'; this.push(); } return; } if (m.k !== 'in' || d.host) { if (m.k === 'wait' && this.oldHost) { this.oldHost = false; this.trouble = null; } return; }
     d.host = m.id; d.me.name = line(m.you, 34) || d.me.name; d.seat = okSeat(m.seat) ? m.seat : 1; const q = d.people[m.id] = { id: m.id, name: line(m.name, 34) || 'Your friend', key: m.key, seat: 0 }; d.door = null; this.trouble = null; this.arrived = Date.now(); this.shut(); this.save(); this.join1(q); this.push();
   }
   // the host takes somebody off the floor
-  remove(id) { const q = this.d.people[id]; if (!this.host || !q) return; this.send(id, { k: 'out' }); const was = q.name, h = () => { if (!this.d) return; this.away(id, true); this.say(`${was} is off the floor.`); }; q.gone = true; this.P.get(id)?.up ? setTimeout(h, 300) : h(); this.push(); }
+  remove(id) { const q = this.d.people[id]; if (!this.host || !q) return; this.send(id, { k: 'out' }); if (q.friend) (this.d.barred ||= {})[q.friend] = q.name; const was = q.name, h = () => { if (!this.d) return; this.away(id, true); this.say(`${was} is off the floor.`); }; q.gone = true; this.P.get(id)?.up ? setTimeout(h, 300) : h(); this.push(); }
   away(id, kicked) { const d = this.d, q = d.people[id]; if (!q) return; (d.was ||= {})[id] = q.name; q.gone = true; this.part(id); delete d.people[id]; for (const k of Object.keys(d.pairs)) if (k.includes(id)) delete d.pairs[k]; if (kicked) { (d.kicked ||= {})[id] = Date.now(); this.share?.forget(id); } delete this.stuck[id]; this.save(); this.roll(); this.changed?.(); this.code(); this.push(); }
 
   // ---- what comes over the lines
@@ -128,14 +150,14 @@ class Room {
   heard(p, m) {
     const d = this.d, q = p.q, host = p.id === d.host;
     if (m.k === 'hi') {
-      const first = !q.hello, now = !p.met, here = Date.now() - (this.arrived || 0) < 60e3; p.met = true; q.hello = true; q.old = !(m.n >= 2) || undefined; if (host) { q.name = line(m.name, 34) || q.name; d.name = line(m.project, 60) || 'Shared project'; d.branch = line(m.branch, 80) || 'main'; } else if (this.host && q.old) q.name = line(m.name, 30) || q.name; this.save(); if (now) this.say(!first ? `${q.name} is connected.` : here ? `${q.name} is here.` : `${q.name} has joined the floor.`); if (this.host) { p.greeted = true; this.roll(); } else if (host) this.direct(); this.code(); this.changed?.(); this.push();
+      const first = !q.hello, now = !p.met, here = Date.now() - (this.arrived || 0) < 60e3; p.met = true; q.hello = true; q.old = !(m.n >= 2) || undefined; if (host) { q.name = line(m.name, 34) || q.name; d.name = line(m.project, 60) || 'Shared project'; d.branch = line(m.branch, 80) || 'main'; if (okMe(m.floor)) d.fid = m.floor; } else this.knows(p, m.friend); if (this.host && q.old) q.name = line(m.name, 30) || q.name; this.save(); if (now) this.say(!first ? `${q.name} is connected.` : here ? `${q.name} is here.` : `${q.name} has joined the floor.`); if (this.host) { p.greeted = true; this.roll(); } else if (host) this.direct(); this.code(); this.changed?.(); this.push();
     }
     else if (m.k === 'people' && host) this.list(m); else if (m.k === 'here' && host) { const on = new Set((Array.isArray(m.ids) ? m.ids : []).filter(okMe)); for (const x of this.P.values()) if (x !== p) { x.far = on.has(x.id); this.look(x); } this.push(); }
-    else if (m.k === 'direct' && this.host) { p.sees = new Set((Array.isArray(m.ids) ? m.ids : []).filter(okMe).slice(0, MAX)); this.push(); }
+    else if (m.k === 'friend') this.knows(p, m.id); else if (m.k === 'direct' && this.host) { p.sees = new Set((Array.isArray(m.ids) ? m.ids : []).filter(okMe).slice(0, MAX)); this.push(); }
     else if (m.k === 'put') this.take(p, m.kind, m.id, m.r); else if (m.k === 'agents') { p.agents = this.cleanAgents(p, m.list); this.changed?.(); this.push(); }
     else if (m.k === 'code') { { const set = L => new Set(L.map(okSha).filter(Boolean)), few = L => (Array.isArray(L) ? L.slice(0, 20) : []); if (p.q.seat < this.d.seat && okSha(m.head) !== p.code?.head) this.since = null; p.code = { head: okSha(m.head), has: set([m.head, m.theirs, ...few(m.has)]), coming: set(few(m.coming)) }; } this.soon(); }
     else if (m.k === 'file') this.file0(p, m); else if (m.k === 'ask') this.asked(p, m); else if (m.k === 'answer') this.say(line(m.text, 300));
-    else if (m.k === 'screen' || m.k === 'input') this.screen(m.k === 'screen' ? 'peer' : 'input', m, p.id);
+    else if (m.k === 'screen' || m.k === 'input') { if (m.k === 'screen') p.screen = m.on ? m : null; this.screen(m.k === 'screen' ? 'peer' : 'input', m, p.id); }
     else if (m.k === 'bye') { if (this.host) { const n = q.name; this.away(p.id); this.say(`${n} has left the shared floor. You keep your copy of the project.`); } else { q.gone = true; this.save(); this.say(`${q.name} has left the shared floor. You keep your copy of the project.`); this.part(p.id); this.push(); } }
     else if (m.k === 'out' && host) this.leave(`${q.name} has taken you off the shared floor. You keep your copy of the project.`);
   }
@@ -160,11 +182,11 @@ class Room {
   designer() { const d = this.d, cwd = path.join(this.dir, 'designer'); fs.mkdirSync(cwd, { recursive: true }); return { id: this.designerId(), kind: 'session', title: 'Room designer', role: 'Changes how this floor looks', team: 'This floor', status: 'idle', now: '', cwd, goal: 'Tell it how you want this floor to look: colours, lights, furniture, plants, signs.', talk: { via: 'claude', sid: d.designer.sid, cwd, mode: 'default', own: true, title: 'Room designer' } }; }
   inside(cwd) { if (!this.d?.dir || !cwd) return false; const a = norm(cwd), b = norm(this.d.dir); return a === b || a.startsWith(b + '/'); }
   floorOf(a, all) { if (!this.d) return false; if (a.id === this.designerId()) return true; for (let i = 0, b = a; b && i < 4; i++, b = b.parentId && all[b.parentId]) if (this.inside(b.cwd) || this.d.sent?.[b.id]) return true; return false; }
-  mine() { const all = this.agents(); return Object.values(all).filter(a => a.floor && a.id !== this.designerId()); }
+  mine() { const all = this.agents(), me = this.designerId(); return Object.values(all).filter(a => a.id !== me && this.floorOf(a, all)); }
   busy() { return this.mine().filter(a => a.status === 'working'); }
   get theirs() { return [...this.P.values()].flatMap(p => p.agents); }
   // agents from your own office who come down to help: they keep their conversation and their own folder, and get this project's folder and the team tools as well
-  canSend(a) { return !!a && a.kind === 'session' && a.talk?.via === 'claude' && !!a.talk.sid && a.id !== this.designerId() && !this.inside(a.cwd); }
+  canSend(a) { return !!a && a.kind === 'session' && a.talk?.via === 'claude' && !!a.talk.sid && a.id !== this.designerId() && !this.inside(a.cwd) && !this.elsewhere?.(a); }
   async sendDown({ ids, text: t }) {
     if (!this.share) return { ok: false, why: 'The project has not arrived yet.' }; const all = this.agents(), L = (Array.isArray(ids) ? ids : []).slice(0, 24).map(id => all[id]).filter(a => this.canSend(a)); if (!L.length) return { ok: false, why: 'Pick at least one agent.' }; t = text(t, 4000); const out = [];
     for (const a of L) { (this.d.sent ||= {})[a.id] = { t: Date.now(), sid: a.talk.sid }; } this.save(); this.changed?.(); this.tick(); this.push();

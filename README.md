@@ -26,7 +26,7 @@ node start
 
 ## Get the newest version
 
-Everybody on a shared floor needs the same version. Close the office, then in the `agent-office` folder:
+Everybody on a shared floor needs the same version. The friends list needs 1.2 or newer. Close the office, then in the `agent-office` folder:
 
 ```
 git pull
@@ -37,9 +37,15 @@ node start
 
 ## Work together with friends
 
-**Join a floor.** Ask your friend for their code; it starts with `AO-`. In the office press Esc, choose **Take the lift**, then **Join a friend's floor**. Type your name, paste the code and pick a folder. When your friend lets you in, you get your own copy of the project.
+**Add a friend.** Press F. Send your friend code (it starts with `AF-`) to your friend, or paste theirs. The other one says yes, once. From then on you see when your friend is online.
 
-**Make a floor.** Press Esc, choose **Take the lift**, then **Make a shared floor**. Pick the project's folder and send the code to your friends. The same code works for all of them, and you are asked before anybody comes in. Whoever you let in gets a copy of the whole project folder.
+**Make a floor.** Press Esc, choose **Take the lift**, then **Make a shared floor**, and pick the project's folder. Friends on your list can walk in without asking you; there is a tick box for each floor to turn that off. Whoever comes in gets a copy of the whole project folder.
+
+**Join a friend.** Press F, or take the lift, and choose their floor. You get your own copy of the project. You keep your own floors and can go back and forth with the lift. Your friend's office has to be open.
+
+**Without the friends list.** On the team page (G) of your floor, choose **Invite friends** and send that code (it starts with `AO-`). The other person takes the lift, chooses **Join with a code** and pastes it in. You are asked before they come in.
+
+Only add and join people you trust: your agents read and run what they wrote.
 
 **Bring your agents.** On the shared floor press G and choose **Bring agents from your office**, or open an agent's card in your own office and choose **Send to the shared floor**. You can send them back at any time.
 
@@ -53,6 +59,7 @@ If your computer asks whether Agent Office or Electron may use your network, cho
 | E | look at an agent, use the lift or the big screen |
 | T | talk to an agent |
 | N | add an agent or an orchestrator |
+| F | friends |
 | G | team page (shared floor) |
 | Tab | list of all agents |
 | Esc | menu |
